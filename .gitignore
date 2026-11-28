@@ -1,0 +1,27 @@
+# The user's disc image and everything derived from it: never committed. rom/ itself is
+# kept for its README; "rom/" alone would hide the README too, so the contents are ignored.
+rom/*
+!rom/README.md
+build*/
+__pycache__/
+.DS_Store
+*.log
+# Texture dumps and packs (gcn-recomp's docs/graphics.md, "Texture packs") where the working
+# folder is the checkout: a dump is disc data.
+/textures/
+# The Dolphin emulator the user keeps here for comparisons: never committed.
+/Dolphin Emulator/
+# What a run writes when started from here (settings, memory card, shader cache, dumps).
+/saves/
+/settings.ini
+*.dol
+*.iso
+*.ciso
+*.rvz
+*.wia
+*.gcz
+*.rel
+*.bin
+# The shader keys the game ships (GX render states it sets, nothing from the disc).
+!recomp/shader_keys.bin
+*.raw
