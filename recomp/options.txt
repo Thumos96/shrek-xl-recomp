@@ -1,0 +1,18 @@
+# Recompiler switches (gcn-recomp recomp/recomp.py).
+# FPSCR[FPRF] is read only by mffs, and this game's four (8002D118, 8003B348, 8003E34C,
+# 8003EAE4) are in the SDK's FPU context save and its exception and report paths, which
+# carry the FPSCR along without looking at its result class.
+no_fprf
+
+# Guest registers in C locals within each function (gcn-recomp recomp/regcache.py).
+regcache
+
+# r1 loads and stores straight to main RAM (gcn-recomp recomp/recomp.py). Every guest
+# thread's stack is in cached main RAM: the trace build (build-trace.cmd), which stops on
+# any r1 access outside it, ran clean from a cold boot through the attract loop's reset, New
+# Game to the story-book restart, 90 s on the farm and 60 s in the swamp.
+stack_in_ram
+
+# A bl to a leaf of at most 32 instructions has the callee pasted in (gcn-recomp
+# recomp/recomp.py, inline_body).
+inline_leaves

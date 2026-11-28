@@ -1,0 +1,3 @@
+# addr name -- the backward branch of the SDK scheduler's idle spin (SelectThread waiting
+# for a runnable thread): the 3-instruction loop in SelectThread at 80044324.
+80044464 SelectThread_idle

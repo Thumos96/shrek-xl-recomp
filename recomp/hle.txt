@@ -1,0 +1,8 @@
+# Functions whose body the runtime replaces (names as in names.txt / symbols.txt).
+OSSaveContext
+OSLoadContext
+OSReport
+OSPanic
+# The game resets the console about a minute into its attract loop. Unreplaced, the
+# hardware reset "returns" and the game runs on with another frame's registers.
+OSResetSystem

@@ -1,0 +1,12 @@
+# addr name -- functions named by hand. Found by analysis/find_sdk.py (code shape and the
+# SDK's own strings); this DOL ships without symbols.
+8003E460 OSSaveContext
+8003E4E0 OSLoadContext
+8003EB80 OSReport
+8003EC00 OSPanic
+8003ED48 __OSUnhandledException
+80040324 OSDisableInterrupts
+8003B2C0 PPCHalt
+80044324 SelectThread
+80041D60 OSResetSystem
+80041C40 Reset

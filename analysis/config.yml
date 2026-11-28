@@ -1,0 +1,7 @@
+# decomp-toolkit project for this game's main.dol. Run from the repository root:
+#   gcn-recomp/tools/dtk.exe dol split analysis/config.yml build/dtk
+# Run analysis/dtk_prep.py first (see that file). It writes (updates) analysis/symbols.txt and analysis/splits.txt.
+object: build/main_dtk.dol
+symbols: analysis/symbols.txt
+splits: analysis/splits.txt
+write_asm: false

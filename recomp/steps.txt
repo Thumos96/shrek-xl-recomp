@@ -1,0 +1,159 @@
+# ADDR  A|B|C [power] -- per-frame steps (gcn-recomp runtime/step.cpp), scaled by
+# src/framerate.cpp to the refresh rate. Found with the GCN_WATCH build (build-watch.cmd):
+# GCN_STORE_HIST over the credits against the title screen, then reading the sites only
+# the credits ran.
+
+# The credits scroll: the line offset at +0x2C of the credits object drops 2 pixels a frame
+# (and moves to the next line, 23 on, past -740). Taken on 60 of every n*60 frames.
+802080E8  A
+
+# The jump state's two counts of its own updates (+8 and +0x18 of the state). From its
+# second update on (a count past 1) the jump looks at the character's contacts: one facing
+# up hands it to the fall state, which lands at once. At 60 Hz that second update comes
+# 16.7 ms after takeoff and the contact from the ground taken off from is gone; counted per
+# frame, at 360 Hz it comes 2.8 ms after, and within ~70 ms of a landing the contact is still
+# there, so the hop is cut to the rise it had. Counted on the frames a 60 Hz frame ends.
+80294EE0  A
+80295EE8  A
+
+# The wall jump's two counts of its own updates (+8 and +0x20 of its state, vtable 803B2B60,
+# update fn_802961B4, a copy of the jump's; started with A from the fall against a wall). The
+# same ground check from a count past 1: counted per frame, at 360 Hz it came 2.8 ms after a
+# wall jump started, and one started in the last ~8 ms before landing still touched the floor
+# and ended there, a short hop (60 Hz: full even on the landing frame). With the jump's, these
+# follow the Input buffering switch (src/options.cpp).
+80296200  A
+802974E8  A
+
+# A list menu's slide (the pause menu's Cheat Menu, 7 entries shown 4 at a time): the rows'
+# offset at +0x40 of the menu goes 17 pixels a frame in the list's direction (+0x3C, set with
+# the first -17 at 80202260) and wraps at a row, 51; held at the end of the list it keeps
+# sliding, a row every 3 frames. Counted per frame it slid six times as fast at 360 Hz.
+# Taken on the frames a 60 Hz frame ends.
+80202BEC  A
+
+# The game-file list (title > Press Start > Game File; New Game and the profiles, 3 rows
+# shown) is a second copy of the cheat menu's list code. Its slide: the rows' offset at
+# +0x68 of the list goes 17 pixels a frame in the list's direction (+0x70) and wraps at a
+# row (51), 3 frames a row at 60 Hz; counted per frame it slid six times as fast at 360 Hz.
+# An integer add, the old offset its first operand, as at 80202BEC.
+80205E7C  A
+# Not 802053DC (`fsubs` of a timer at +0x50 by 1/60 a frame, with a flag at +0x7C): scaled,
+# it held the cursor still while Down or Up was held at 360 Hz; unscaled, the cursor's
+# repeat (20 frames, then 6, at 60 Hz) and the flag already keep their 60 Hz timing.
+
+# The game's fader (fn_8009C418): a value at +0x80 of a fader goes by its rate (0.05) times
+# the direction at +0x84 (+-1) each frame until it reaches its limit (1 or 0), 20 frames at
+# 60 Hz. The world map's level name fades in with one (its letters' alpha, 0x80795060 in the
+# farm-to-map route) and out with one; counted per frame they ran six times as fast at
+# 360 Hz. Every fader through this routine is now at its 60 Hz pace. A fused multiply-add:
+# direction * rate + the old value, which is its second operand.
+8009C468  B
+# The game's slider (fn_8009BE0C): an element's offset at +0x1C goes 23 pixels a frame in
+# its direction (+0x2C) and stops at 0; above 100 it is put back to 100 heading in (-1). The
+# world map's mission icons slide in with one (offset 100, 77, 54, 31, 8, 0: 5 frames at
+# 60 Hz); counted per frame they slid six times as fast at 360 Hz. An integer add, the old
+# offset its first operand.
+8009BE30  A
+
+# The Options screen's volume slider (pause menu > Options > Music Volume). While Left or
+# Right is held, the menu's slider speed at +0x4C climbs 0.25 a frame from 2 to 8 (24 frames;
+# a float add at 80201284, fn_80201270, the old value its first operand), and the volume, a
+# float 0-1 the setter fn_802033B0 is given a pointer to, moves by direction * speed / 600 a
+# frame (a fused multiply-add at 80203400, the old value its second operand), clamped to 0 and 1:
+# a full sweep in 84 frames at 60 Hz. Counted per frame both ran six times as fast at 360 Hz.
+80201284  A
+80203400  B
+
+# Found by the store-rate sweep (2026-11-25; gcn-recomp GCN_STORE_RATE, tools/store_rate.py):
+# each scene run at 60 and 360 Hz, every store site's changes compared. These changed their
+# value as often per frame, by the same amount, at both rates: six times as fast at 360 Hz.
+
+# Falling snow (the snow level): each flake's fall, a float added to per frame.
+8011B988  A
+# Rain or drips in the night levels: two floats each streak moves by per frame.
+8011BF74  A
+8011BF80  A
+# Torch fire (the dungeon with the thermometer, 20261125-171452): five floats of each flame
+# particle's motion, in the same code as the sprites below.
+80131994  A
+801319A8  A
+801319B4  A
+801319C4  A
+801319D4  A
+# Small distant sprites (a few pixels in several levels, glints or pickups): three floats
+# each, 0.024 a frame (angles, by their size), in two routines, and a fourth float beside
+# the second.
+8013128C  A
+801312A0  A
+801312AC  A
+801763F8  A
+8017640C  A
+80176418  A
+80176BE0  A
+# The character's state counts, like the jump's above: the ground state's count of frames
+# off the ground (80294790) and the fall state's count of frames falling (80297870). Read
+# when the state changes (frozen, they changed Shrek's pose on a climb); counted on the
+# frames a 60 Hz frame ends.
+80294790  A
+80297870  A
+# Copies of the game's slider (fn_8009BE0C, 8009BE30 above): an offset 23 pixels a frame,
+# one add for each direction of the slide.
+8009A3D4  A
+8009A3EC  A
+8009B064  A
+8009B07C  A
+8009AC08  A
+8009AC20  A
+# Beside it, the same UI code's float steps: a slow one (8009A340), and the sparkles around
+# the world map's level portals. Each sparkle has a phase (8009D0E0, up 20 degrees a frame,
+# wrapping after a turn) and a brightness that rises 0.1 a frame (8009D100) and then falls
+# 0.05 a frame (8009D110) through each cycle, both into one store. The sweep listed the fall
+# only: at 360 Hz the brightness then rose six times as fast as it fell, spent nearly the
+# whole cycle at full strength, and the glints were drawn as star flares 3-4 times their
+# size. With both listed they are the 60 Hz glints at the 60 Hz pace.
+8009A340  A
+8009D0E0  A
+8009D100  A
+8009D110  A
+
+# The steam vents (the yellow-sky level): while the player is over one, the vent adds its
+# push to the body's velocity (the vector the physics substeps integrate) once a frame, with
+# three single-precision float adds, the old velocity in the first operand. Counted per
+# frame, at 360 Hz a vent gave six pushes where 60 Hz gives one and threw Shrek about 4.6
+# times as high (73 units instead of 16).
+801192BC  A
+801192D0  A
+801192DC  A
+
+# Shrek's gas cloud (the intro cave's "Expel some gas" tutorial, 20261126-183840), in two
+# effect routines that take the frame's time for their timers but step other values once a
+# frame. Counted per frame, at 360 Hz the cloud spread six times as fast, reached the wall
+# torch's fire and exploded by itself; at 60 Hz, and in Dolphin, it drifts and fades without
+# lighting.
+# fn_800C5B04, a cloud's particles: each particle's position goes by its velocity (three
+# float adds, the old position the first operand); while a particle's byte count runs down
+# (one a frame, an integer step), a value of it grows by the count times a rate (a fused
+# multiply-add, the old value its addend, operand B); from a count of 1 it fades by the
+# frame's time.
+800C5B5C  A
+800C5B70  A
+800C5B7C  A
+800C5BC0  B
+800C5BD0  A
+# fn_800C518C, the effect object: its age and life go by the frame's time, but a value at
+# +0x48 moves by the step at +0x88 once a frame -- an add, held at a bound when it would
+# cross it (four adds, the old value the first operand), or a multiply.
+800C5294  A
+800C52A4  A
+800C5394  A
+800C53A4  A
+800C53B4  A
+
+# The C-stick camera (fn_80181140, handed the C-stick's position): its sideways swing
+# follows the frame's time, but pushed up or down the stick moves a value at +0x3C of the
+# camera by the stick times a rate at +0x34 once a frame, clamped to the limits beside it
+# (a float subtract, the old value the first operand). Counted per frame it moved 0.0172 a
+# frame at both rates, 1.03 a second at 60 Hz and 6.19 at 360 Hz, and reached its limit in
+# 36 ms.
+80181368  A

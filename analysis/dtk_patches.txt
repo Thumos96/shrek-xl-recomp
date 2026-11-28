@@ -1,0 +1,9 @@
+# Instructions shown to dtk as function ends (analysis copy only; see dtk_prep.py).
+8003A150  # ends the function at 80039FA0; 8003A154 follows
+8003A2B8  # bl 80039FA0, which does not return, ends 8003A154
+8003AB88  # bl 80039D80, which does not return, ends 8003A6F0
+8003ADB8  # bl 8003A320, which does not return, ends 8003AB8C
+8003AFE8  # bl 8003A320, which does not return, ends 8003ADBC
+8002D75C  # b 8002D464, into another routine's body, ends the hand-written routine at 8002D678
+8020DDA0  # bl 80031260, which does not return, ends 8020DD88
+80211FA0  # bl 80031260, which does not return, ends 80211F88
