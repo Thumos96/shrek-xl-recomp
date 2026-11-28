@@ -1,0 +1,139 @@
+# shrek-xl-recomp
+
+A static recompilation of the GameCube game *Shrek Extra Large* to native code, built on
+[gcn-recomp](gcn-recomp/). This repository holds only what is specific to this game: its
+steering tables, its function layout, its hook sources and its notes. It contains no game
+code or data.
+
+## Features
+
+The game runs as a native program for Windows and Linux. No emulator is needed. Press **F1**
+at any time for the options menu. On first boot it offers two presets:
+- **Original Game:** as on the console.
+- **Modern PC:** up to 144 FPS, 16:9, 3x resolution, anti-aliasing and per-pixel lighting.
+
+**Display**
+- Windowed, borderless fullscreen or fullscreen.
+- Internal resolution from native 640x480 up to 6x (3840x2880).
+- Widescreen at 16:9, 16:10 or 21:9, or the original 4:3, or 4:3 stretched. The HUD stays
+  4:3 in the middle, and movies stay 4:3.
+- V-Sync on or off, and an optional FPS counter.
+
+**Graphics**
+- FXAA, and MSAA at 2x, 4x or 8x.
+- Anisotropic filtering up to 16x.
+- Per-pixel lighting, or flat lighting.
+- Shadows and the sun's highlights can each be turned off.
+- Shader compilation can use a universal shader while the real ones compile, so there's no
+  stutter. Shaders can also be compiled before the game starts.
+- Texture packs: dump the game's textures as PNG files, and load replacements in PNG or DDS.
+
+**Frame rate and timing**
+- Refresh rate from 60 up to 360 Hz, or unlimited.
+- The game's frame-counted timing is corrected above 60 FPS, so it plays at the same speed
+  as the original.
+- **Physics at 60 FPS steps** keeps the physics at its original step at any frame rate.
+  **Smooth physics motion** shows what it moves smoothly in between.
+- **Input buffering** keeps jumps, bellyflops and wall jumps as reliable as at 60 FPS. A
+  quick press around a landing or at the top of a jump isn't lost.
+- An emulated CPU overclock can remove the slowdown where the original drops frames.
+- At 60 FPS these corrections change nothing, and the game plays as on the console.
+
+**Sound**
+- The console's audio, mixed natively.
+- Optional Dolby Pro Logic II decoding to 5.1 surround.
+
+**Controls**
+- Keyboard and controller, both fully rebindable from the Controls tab.
+- Adjustable stick deadzones and trigger click point.
+- Controller rumble.
+
+**Debug**
+- Optional input logs, for replaying a session exactly in a bug report. They're off by
+  default. **F9** marks a moment in the log.
+
+**Disc images**
+- Plain `.iso` and `.ciso` images, and Dolphin's `.rvz` and `.wia` images.
+
+## You need your own disc
+
+The game is built from, and runs from, an image of your own disc. None is included, and
+nothing here downloads one.
+
+1. Dump your disc and put the image in `rom/` as `game.iso` (`.ciso`, Dolphin's `.rvz` and
+   `.wia` also work; see `gcn-recomp/README.md`, "The disc image").
+2. Build it. The build checks the disc ID and the SHA-1 of its `main.dol`; without an
+   image it builds nothing but the runtime.
+   - **Windows:** run `build-desktop.cmd` (needs the Visual Studio Build Tools, CMake,
+     Ninja and Python 3).
+   - **Linux:** run `sh build-desktop.sh`. It needs CMake, Ninja, Python 3, Clang (or GCC),
+     pkg-config and the SDL2 and OpenGL development files; on Debian or Ubuntu,
+     `sudo apt install cmake ninja-build clang python3 pkg-config libsdl2-dev libgl-dev`.
+3. Run `build\shrekxl.exe` (on Linux, `build/shrekxl`). On first boot it asks for the
+   image and checks it is the right disc.
+
+`docs/dev/progress.md` has the development notes: how each part of the game was brought up,
+and what each fix in `recomp/` is for.
+
+**Do not distribute a build.** Static recompilation compiles the game's own code into
+`shrekxl.exe`, so the executable is derived from the disc. `build\` also holds the
+extracted `main.dol`, the generated C and whatever a run dumps. Share this repository,
+never a build folder or an executable.
+
+## Legal
+
+This is an unofficial fan project. It is not affiliated with, endorsed or sponsored by
+Nintendo, DreamWorks Animation, or the game's developer or publisher. *Shrek* and the
+game's title are trademarks of their respective owners, as are GameCube and Nintendo. You
+must own a copy of the game to use this project.
+
+## Credits
+
+- **Thumos96**: this project.
+- **Ethan Nicholas**: author of [gcn-recomp](https://github.com/ethannicholas/gcn-recomp),
+  the recompiler and runtime this builds on, under the MIT license; a copy of its license
+  is in [LICENSES/gcn-recomp-LICENSE.txt](LICENSES/gcn-recomp-LICENSE.txt). Its
+  third-party code, the published work it was written from and its references are in
+  [gcn-recomp/CREDITS.md](gcn-recomp/CREDITS.md).
+- Development was assisted by Anthropic's Claude, which co-authored the commits.
+
+## Licenses
+
+This project's own code (the steering tables, the analysis scripts, the hooks in `src/`,
+the build scripts and the notes) is under the MIT license: see [LICENSE](LICENSE).
+gcn-recomp is under the MIT license by Ethan Nicholas, a copy in
+[LICENSES/gcn-recomp-LICENSE.txt](LICENSES/gcn-recomp-LICENSE.txt), and the third-party
+parts are under their own licenses, listed below.
+
+**These licenses cover this project's own code only, never the game.** The game, its code
+and its data belong to their owners and are not licensed here. A build made from the disc
+contains the game's code, so it must not be distributed under any of these licenses or at
+all.
+
+The built game includes code under these licenses, each one's text verbatim in
+[`LICENSES/`](LICENSES/):
+
+| Component | License | Text |
+|---|---|---|
+| gcn-recomp (Ethan Nicholas) | MIT | `gcn-recomp-LICENSE.txt` |
+| SDL2 2.30.9 (Sam Lantinga) | zlib | `SDL2-zlib.txt` |
+| Dear ImGui 1.91.9 (Omar Cornut) | MIT | `imgui-MIT.txt` |
+| glad 2.0.8, generated loader | (WTFPL or CC0-1.0) and Apache-2.0 | `CC0-1.0.txt`, `Apache-2.0.txt` |
+| `khrplatform.h` (The Khronos Group) | MIT-style | in the file's header, in `gcn-recomp/runtime/gx/glad/` |
+| OpenXR loader, only in a `GCN_OPENXR` build | Apache-2.0 | `Apache-2.0.txt` |
+| Zstandard 1.5.6 (Meta Platforms), the decoder, for `.rvz` images | BSD-3-Clause (zstd is dual-licensed BSD or GPLv2; taken under BSD) | `zstd-BSD.txt` |
+
+## Tools
+
+Tools used by this project:
+
+- MSVC, CMake and Ninja, from the Visual Studio Build Tools, to build.
+- Python 3 (standard library) for the analysis scripts in `analysis/`:
+  `find_functions.py` writes `analysis/symbols.txt`, `find_sdk.py` finds the SDK routines,
+  `gen_sjlj.py` writes the exception patches.
+- [decomp-toolkit](https://github.com/encounter/decomp-toolkit) (Luke Street) was tried
+  for the symbols and failed on this DOL (`docs/dev/progress.md`); its config and
+  `analysis/dtk_prep.py` are kept, but `symbols.txt` comes from our own finder.
+- [Dolphin](https://dolphin-emu.org/), the user's own copy, kept outside git, to compare
+  the recompilation's picture, sound and timing against. No Dolphin code is used.
+- ffmpeg, for recordings when testing.
