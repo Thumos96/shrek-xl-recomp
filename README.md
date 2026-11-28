@@ -1,9 +1,11 @@
 # shrek-xl-recomp
 
 A static recompilation of the GameCube game *Shrek Extra Large* to native code, built on
-[gcn-recomp](gcn-recomp/). This repository holds only what is specific to this game: its
-steering tables, its function layout, its hook sources and its notes. It contains no game
-code or data.
+[gcn-recomp](gcn-recomp/). This repository holds what is specific to this game (its
+steering tables, its function layout, its hook sources and its notes) and, in
+`gcn-recomp/`, the version of gcn-recomp it builds with. That version has changes made for
+this game that the [upstream repository](https://github.com/ethannicholas/gcn-recomp)
+doesn't have. It contains no game code or data.
 
 ## Features
 
@@ -55,22 +57,82 @@ at any time for the options menu. On first boot it offers two presets:
 **Disc images**
 - Plain `.iso` and `.ciso` images, and Dolphin's `.rvz` and `.wia` images.
 
-## You need your own disc
+## Installation
 
-The game is built from, and runs from, an image of your own disc. None is included, and
-nothing here downloads one.
+The game is built on your own PC from an image of your own disc. No disc image is
+included, and nothing here downloads one. The recompiler, [gcn-recomp](gcn-recomp/), is
+included in this repository as files, so there is no submodule to fetch.
 
-1. Dump your disc and put the image in `rom/` as `game.iso` (`.ciso`, Dolphin's `.rvz` and
-   `.wia` also work; see `gcn-recomp/README.md`, "The disc image").
-2. Build it. The build checks the disc ID and the SHA-1 of its `main.dol`; without an
-   image it builds nothing but the runtime.
-   - **Windows:** run `build-desktop.cmd` (needs the Visual Studio Build Tools, CMake,
-     Ninja and Python 3).
-   - **Linux:** run `sh build-desktop.sh`. It needs CMake, Ninja, Python 3, Clang (or GCC),
-     pkg-config and the SDL2 and OpenGL development files; on Debian or Ubuntu,
-     `sudo apt install cmake ninja-build clang python3 pkg-config libsdl2-dev libgl-dev`.
-3. Run `build\shrekxl.exe` (on Linux, `build/shrekxl`). On first boot it asks for the
-   image and checks it is the right disc.
+### 1. Install the tools
+
+**Windows**
+- [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) (or Visual
+  Studio itself) with the **Desktop development with C++** workload. That includes CMake and
+  Ninja. It was built with Visual Studio 2026 (version 18). The build script finds whichever
+  version is installed.
+- [Python 3](https://www.python.org/downloads/). Tick "Add python.exe to PATH" in the
+  installer.
+- Optional: [Git](https://git-scm.com/downloads), to clone the repository.
+
+**Linux** (Debian or Ubuntu; other distributions have the same packages under their own
+names)
+
+```sh
+sudo apt install git cmake ninja-build clang python3 pkg-config libsdl2-dev libgl-dev
+```
+
+### 2. Get the source
+
+Clone the repository:
+
+```sh
+git clone https://github.com/Thumos96/shrek-xl-recomp.git
+cd shrek-xl-recomp
+```
+
+Or, without Git, click **Code > Download ZIP** on the repository's page and extract it.
+
+### 3. Add your disc image
+
+Dump your own disc, for example with CleanRip on a Wii. Put the image in the `rom` folder,
+ideally as `game.iso`. Any name with the extension `.iso`, `.ciso`, `.rvz` or `.wia` also
+works.
+- An `.rvz` compressed with Zstandard, Dolphin's default, needs Python 3.14 or newer, or
+  the `zstandard` package (`pip install zstandard`).
+- A `.gcz` isn't read. Convert it to `.iso` in Dolphin: right-click the game, then
+  **Convert File**.
+
+The build checks the disc's ID and the SHA-1 of its `main.dol`, so only the right disc is
+accepted.
+
+### 4. Build
+
+- **Windows:** double-click `build-desktop.cmd`, or run it from a command prompt in the
+  folder.
+- **Linux:** run `sh build-desktop.sh` in the folder.
+
+The first build needs an internet connection: it downloads Dear ImGui, Zstandard and, on
+Windows, SDL2 from their official releases. It takes several minutes. Later builds are much
+faster.
+
+### 5. Play
+
+Double-click `shrekxl.exe` in the `build` folder. On Linux, run `cd build && ./shrekxl`. On
+first boot it asks for the disc image, checks it, and offers the two presets. Press **F1**
+at any time for the options.
+
+The game keeps its files in the folder it is started from, which is `build` when started as
+above:
+- `settings.ini`, your options;
+- `controls.txt`, your controls;
+- `saves/`, the memory card.
+
+**Updating:** run `git pull` in the repository's folder, then run the build script again.
+Your settings and saves stay where they are. If you downloaded a ZIP instead:
+1. Extract the new one.
+2. Copy your disc image into its `rom` folder, and build.
+3. Copy `settings.ini`, `controls.txt` and `saves` from the old `build` folder into the new
+   one.
 
 `docs/dev/progress.md` has the development notes: how each part of the game was brought up,
 and what each fix in `recomp/` is for.
