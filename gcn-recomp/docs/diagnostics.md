@@ -1350,6 +1350,35 @@ the FIFO dump that the interrupt and fault handlers print. `GCN_RAM_DUMP=<path>`
 guest RAM when `call_indirect` finds no function at its target, for seeing what the code
 there is and where it came from.
 
+## Logs
+
+Debug > Save logs (`[debug] save_logs` in settings.ini, off by default) writes everything
+the runtime prints to `logs/<date>-<time>.txt` in the working folder, one file a launch. The
+newest 20 are kept. It is meant for a player to send with a bug report from a machine the
+developer doesn't have.
+- `GCN_SAVE_LOGS=1` (or `0`) overrides the setting for one run.
+- **When it starts:** with the setting on, right after the crash handlers are installed,
+  before the disc is checked, so a failed start is logged too. Turned on in the menu, it
+  starts at once. Turned off, it stops with the next launch, since the copy can't be undone
+  in a running process.
+- **How it works:** the platform points stdout and stderr at a pipe, and a thread copies what
+  comes through to the console and to the file (`plat_tee_output`). So every message the
+  runtime, a game's hooks and SDL print reaches the file as it is, with no logging call
+  changed. Both streams are unbuffered from then on. `plat_exit_now` and an ordinary exit wait
+  up to a second for the pipe to drain (`plat_tee_flush`), so a crash report printed just
+  before the end isn't lost. On Windows the pipe's reading end is overlapped: on a
+  synchronous handle the drain check would queue behind the copying thread's blocked read
+  and never return, which a hidden run shows as a hang at exit.
+- **The header:** the app and when it started, the game and disc ID, the host
+  (`plat_host_info`: OS and version, CPU and threads, RAM on Windows), the graphics card,
+  driver and OpenGL version, and settings.ini without the disc image's path. `[log] booting`
+  names the image file without its folder.
+- `[gpu] vendor / renderer / OpenGL version` is printed at every start, with or without a
+  log.
+
+The log can still name folders where another message prints a path, which the tooltip
+says.
+
 ## Panics and faults
 
 A game's `OSPanic` should be listed in its `hle.txt`: the replacement prints the message and
@@ -1357,6 +1386,25 @@ a guest backtrace and exits, instead of spinning in `PPCHalt` looking like a han
 goes to stderr, to the crash record (first line only) and to `<save dir>/panic.txt`, which is
 the one to read on a device after the fact. A host fault inside guest memory prints the
 guest address and every thread's registers.
+
+Any other crash prints a `CRASH:` line first.
+- **On Windows** (the unhandled exception filter), the line has:
+  - the exception's name and code;
+  - the address of the faulting instruction, as module + offset (`<game>.exe+0x...` or,
+    say, a graphics driver's DLL), which says whose code failed;
+  - the thread;
+  - for an access violation, whether it was a read, a write or an execution, and of what
+    address.
+
+  The backtrace then walks the faulting thread's own stack from its registers
+  (`StackWalk64`), not the handler's, and names each frame's module too.
+- **`abort()` and `std::terminate`** print their own `CRASH:` line and a backtrace, then end
+  the process with exit code 3 themselves, rather than going on to Windows Error Reporting.
+- **On Linux,** SIGSEGV, SIGBUS, SIGILL, SIGFPE and SIGABRT print the signal and its address.
+- `GCN_CRASH_AT=<frame>` crashes on purpose at that presented frame (counted from the
+  start, not the title bar's fps count, which resets every two seconds), with a write to
+  address 0; `GCN_CRASH_AT=<frame>,abort` calls `abort()` instead. Use it to check the crash
+  report and that it reaches the log.
 
 `OSResetSystem` belongs in `hle.txt` too. Games return to their title by resetting the
 console, after a death or a quit, and the runtime emulates no reboot. Left to the SDK, a

@@ -23,6 +23,16 @@ void plat_watchdog(int seconds, int exit_code);
 // Record a fatal message where the platform keeps crash reports, which on Android is the
 // one place the app's own logging cannot overwrite it. See the definition.
 void plat_record_fatal(const char* msg);
+// From now on, everything written to stdout and stderr also goes to the file at `path`
+// (Debug > Save logs, log_file.h). The console still shows it. False when the file or the
+// pipe cannot be made; true at once if already copying.
+bool plat_tee_output(const char* path);
+// Waits, at most `max_ms`, until what was printed so far has reached that file. plat_exit_now
+// does it before the process ends. Returns at once when nothing is being copied.
+void plat_tee_flush(int max_ms);
+// One line about the host for a log's header: the OS and its version, the CPU and its
+// threads (and, on Windows, the RAM).
+std::string plat_host_info();
 // Exit immediately without running destructors or flushing other threads' buffers.
 [[noreturn]] void plat_exit_now(int code);
 // Replace this process with a fresh run of the same program and arguments (argv as main

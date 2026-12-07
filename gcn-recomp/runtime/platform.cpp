@@ -1,10 +1,13 @@
 // Host OS services: POSIX and Windows implementations of platform.h.
 #include "platform.h"
+#include <atomic>
 #include <cctype>
 #include <chrono>
+#include <csignal>
 #include <ctime>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <mutex>
 #include <thread>
@@ -19,6 +22,7 @@
 #endif
 #include <windows.h>
 #include <dbghelp.h>
+#include <intrin.h>
 #include <io.h>
 #include <process.h>
 
@@ -33,6 +37,30 @@ bool plat_commit(void* base, size_t size) {
 
 // ---- diagnostics ----
 static bool g_sym_ready;
+static CONTEXT* g_fault_ctx;   // set by the fault filter below
+static void describe_address(const void* addr, char* out, size_t n);
+
+static void print_frame(HANDLE proc, unsigned i, DWORD64 addr) {
+    // SymFromAddr wants a SYMBOL_INFO with room for the name after it.
+    alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + MAX_SYM_NAME];
+    auto* sym = reinterpret_cast<SYMBOL_INFO*>(buf);
+    memset(sym, 0, sizeof(SYMBOL_INFO));
+    sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+    sym->MaxNameLen = MAX_SYM_NAME;
+    DWORD64 disp = 0;
+    const char* name = SymFromAddr(proc, addr, &disp, sym) ? sym->Name : "?";
+    char where[MAX_PATH + 32];
+    describe_address((const void*)(uintptr_t)addr, where, sizeof(where));
+
+    IMAGEHLP_LINE64 line{};
+    line.SizeOfStruct = sizeof(line);
+    DWORD lineDisp = 0;
+    if (SymGetLineFromAddr64(proc, addr, &lineDisp, &line))
+        fprintf(stderr, "  %2u %p %s [%s] (%s:%lu)\n", i, (void*)(uintptr_t)addr, name, where, line.FileName,
+                line.LineNumber);
+    else
+        fprintf(stderr, "  %2u %p %s [%s]\n", i, (void*)(uintptr_t)addr, name, where);
+}
 
 void plat_backtrace_print() {
     HANDLE proc = GetCurrentProcess();
@@ -41,27 +69,39 @@ void plat_backtrace_print() {
         SymInitialize(proc, nullptr, TRUE);
         g_sym_ready = true;
     }
+    // In the fault handler: the stack that faulted, walked from its own registers.
+    if (g_fault_ctx) {
+        CONTEXT ctx = *g_fault_ctx;
+        STACKFRAME64 sf{};
+        DWORD machine = 0;
+#if defined(_M_X64)
+        machine = IMAGE_FILE_MACHINE_AMD64;
+        sf.AddrPC.Offset = ctx.Rip;
+        sf.AddrFrame.Offset = ctx.Rbp;
+        sf.AddrStack.Offset = ctx.Rsp;
+#elif defined(_M_ARM64)
+        machine = IMAGE_FILE_MACHINE_ARM64;
+        sf.AddrPC.Offset = ctx.Pc;
+        sf.AddrFrame.Offset = ctx.Fp;
+        sf.AddrStack.Offset = ctx.Sp;
+#endif
+        if (machine) {
+            sf.AddrPC.Mode = sf.AddrFrame.Mode = sf.AddrStack.Mode = AddrModeFlat;
+            fprintf(stderr, "  the faulting thread's stack:\n");
+            for (unsigned i = 0; i < 64; i++) {
+                if (!StackWalk64(machine, proc, GetCurrentThread(), &sf, &ctx, nullptr, SymFunctionTableAccess64,
+                                 SymGetModuleBase64, nullptr) ||
+                    !sf.AddrPC.Offset)
+                    break;
+                print_frame(proc, i, sf.AddrPC.Offset);
+            }
+            fflush(stderr);
+            return;
+        }
+    }
     void* frames[64];
     USHORT n = CaptureStackBackTrace(1, 64, frames, nullptr);
-    // SymFromAddr wants a SYMBOL_INFO with room for the name after it.
-    alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + MAX_SYM_NAME];
-    auto* sym = reinterpret_cast<SYMBOL_INFO*>(buf);
-    for (USHORT i = 0; i < n; i++) {
-        DWORD64 addr = (DWORD64)(uintptr_t)frames[i];
-        memset(sym, 0, sizeof(SYMBOL_INFO));
-        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
-        sym->MaxNameLen = MAX_SYM_NAME;
-        DWORD64 disp = 0;
-        const char* name = SymFromAddr(proc, addr, &disp, sym) ? sym->Name : "?";
-
-        IMAGEHLP_LINE64 line{};
-        line.SizeOfStruct = sizeof(line);
-        DWORD lineDisp = 0;
-        if (SymGetLineFromAddr64(proc, addr, &lineDisp, &line))
-            fprintf(stderr, "  %2u %p %s (%s:%lu)\n", i, frames[i], name, line.FileName, line.LineNumber);
-        else
-            fprintf(stderr, "  %2u %p %s\n", i, frames[i], name);
-    }
+    for (USHORT i = 0; i < n; i++) print_frame(proc, i, (DWORD64)(uintptr_t)frames[i]);
     fflush(stderr);
 }
 
@@ -72,7 +112,10 @@ void plat_watchdog(int seconds, int exit_code) {
     }).detach();
 }
 
-void plat_exit_now(int code) { _exit(code); }
+void plat_exit_now(int code) {
+    plat_tee_flush(1000);  // what was just printed, into the log file
+    _exit(code);
+}
 void plat_relaunch(char** argv) { fflush(nullptr); _execv(argv[0], argv); }
 
 static void (*g_on_interrupt)();
@@ -86,14 +129,76 @@ static BOOL WINAPI console_ctrl_handler(DWORD type) {
     return FALSE;
 }
 
+static const char* exception_name(DWORD code) {
+    switch (code) {
+    case EXCEPTION_ACCESS_VIOLATION: return "access violation";
+    case EXCEPTION_IN_PAGE_ERROR: return "in-page error";
+    case EXCEPTION_ILLEGAL_INSTRUCTION: return "illegal instruction";
+    case EXCEPTION_PRIV_INSTRUCTION: return "privileged instruction";
+    case EXCEPTION_STACK_OVERFLOW: return "stack overflow";
+    case EXCEPTION_INT_DIVIDE_BY_ZERO: return "integer divide by zero";
+    case EXCEPTION_DATATYPE_MISALIGNMENT: return "misaligned data";
+    case EXCEPTION_BREAKPOINT: return "breakpoint";
+    case 0xC0000409: return "stack buffer overrun / fast fail";
+    case 0xE06D7363: return "C++ exception";
+    default: return "exception";
+    }
+}
+
+// Where `addr` is: the module (executable or DLL) it falls in and the offset into it, the
+// part of a crash report that says whose code failed (the game's, the runtime's or, say, a
+// graphics driver's).
+static void describe_address(const void* addr, char* out, size_t n) {
+    HMODULE mod = nullptr;
+    char path[MAX_PATH] = "";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCSTR)addr, &mod) &&
+        GetModuleFileNameA(mod, path, sizeof(path))) {
+        const char* base = strrchr(path, '\\');
+        snprintf(out, n, "%s+0x%llX", base ? base + 1 : path,
+                 (unsigned long long)((uintptr_t)addr - (uintptr_t)mod));
+    } else {
+        snprintf(out, n, "no module");
+    }
+}
+
 static LONG WINAPI unhandled_filter(EXCEPTION_POINTERS* ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     const void* addr = nullptr;
     if ((code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_IN_PAGE_ERROR) &&
         ep->ExceptionRecord->NumberParameters >= 2)
         addr = (const void*)ep->ExceptionRecord->ExceptionInformation[1];
+    char where[MAX_PATH + 32];
+    describe_address(ep->ExceptionRecord->ExceptionAddress, where, sizeof(where));
+    fprintf(stderr, "\nCRASH: %s (0x%08lX) at %p (%s) on thread %lu", exception_name(code), (unsigned long)code,
+            ep->ExceptionRecord->ExceptionAddress, where, (unsigned long)GetCurrentThreadId());
+    if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
+        const ULONG_PTR op = ep->ExceptionRecord->ExceptionInformation[0];
+        fprintf(stderr, ", %s %p", op == 0 ? "reading" : op == 1 ? "writing" : "executing", addr);
+    }
+    fprintf(stderr, "\n");
+    g_fault_ctx = ep->ContextRecord;
     if (g_on_fault) g_on_fault(addr, (int)code);
     return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// abort() (a failed assert, a fatal error) and std::terminate (an exception nobody caught)
+// end the process without passing the filter above; say so, with where, before they do.
+static void on_abort_signal(int) {
+    fprintf(stderr, "\nCRASH: abort() on thread %lu\n", (unsigned long)GetCurrentThreadId());
+    plat_backtrace_print();
+    plat_tee_flush(1000);
+    // Returning would let the CRT go on to Windows Error Reporting; the report is written, so
+    // end here, with abort's own exit code.
+    _exit(3);
+}
+
+static void on_terminate() {
+    fprintf(stderr, "\nCRASH: std::terminate (an exception was not caught) on thread %lu\n",
+            (unsigned long)GetCurrentThreadId());
+    plat_backtrace_print();
+    plat_tee_flush(1000);
+    _exit(3);
 }
 
 void plat_install_crash_handlers(void (*on_interrupt)(), void (*on_fault)(const void*, int)) {
@@ -101,8 +206,87 @@ void plat_install_crash_handlers(void (*on_interrupt)(), void (*on_fault)(const 
     g_on_fault = on_fault;
     SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
     SetUnhandledExceptionFilter(unhandled_filter);
+    signal(SIGABRT, on_abort_signal);
+    std::set_terminate(on_terminate);
     // Don't pop the "program stopped working" dialog in a non-interactive run.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+}
+
+// ---- output copied to a file (Debug > Save logs) ----
+// stdout and stderr are pointed at a pipe, and a thread copies what comes through to the
+// console they had and to the file. Every fprintf(stderr) in the runtime, the game's hooks
+// and SDL's own messages reach the file that way, unchanged.
+// The pipe's reading end is opened for overlapped I/O: on a synchronous handle Windows runs
+// one call at a time, so the PeekNamedPipe in plat_tee_flush would wait behind the copying
+// thread's ReadFile, which waits for output that never comes once the process is ending.
+static HANDLE g_tee_read, g_tee_console, g_tee_file;
+static volatile LONG g_tee_busy;  // the thread has read a chunk and not yet written it out
+
+static DWORD WINAPI tee_thread(void*) {
+    char buf[4096];
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    for (;;) {
+        DWORD n = 0, w = 0;
+        if (!ReadFile(g_tee_read, buf, sizeof(buf), nullptr, &ov) && GetLastError() != ERROR_IO_PENDING) break;
+        if (!GetOverlappedResult(g_tee_read, &ov, &n, TRUE) || !n) break;
+        InterlockedExchange(&g_tee_busy, 1);
+        if (g_tee_console && g_tee_console != INVALID_HANDLE_VALUE) WriteFile(g_tee_console, buf, n, &w, nullptr);
+        WriteFile(g_tee_file, buf, n, &w, nullptr);
+        InterlockedExchange(&g_tee_busy, 0);
+    }
+    return 0;
+}
+
+bool plat_tee_output(const char* path) {
+    if (g_tee_file) return true;
+    HANDLE file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    char name[96];
+    snprintf(name, sizeof(name), "\\\\.\\pipe\\gcn-log-%lu-%llu", (unsigned long)GetCurrentProcessId(),
+             (unsigned long long)GetTickCount64());
+    HANDLE rd = CreateNamedPipeA(name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                 PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 1 << 16, 0, nullptr);
+    HANDLE wr = rd != INVALID_HANDLE_VALUE
+                    ? CreateFileA(name, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)
+                    : INVALID_HANDLE_VALUE;
+    if (wr == INVALID_HANDLE_VALUE) {
+        if (rd != INVALID_HANDLE_VALUE) CloseHandle(rd);
+        CloseHandle(file);
+        return false;
+    }
+    fflush(stdout);
+    fflush(stderr);
+    // The console's own handle, duplicated before fd 2 is pointed at the pipe.
+    const int console_fd = _dup(2);
+    g_tee_console = console_fd >= 0 ? (HANDLE)_get_osfhandle(console_fd) : nullptr;
+    g_tee_read = rd;
+    g_tee_file = file;
+    const int pipe_fd = _open_osfhandle((intptr_t)wr, 0);
+    if (pipe_fd < 0) return false;
+    _dup2(pipe_fd, 1);
+    _dup2(pipe_fd, 2);
+    SetStdHandle(STD_OUTPUT_HANDLE, (HANDLE)_get_osfhandle(1));
+    SetStdHandle(STD_ERROR_HANDLE, (HANDLE)_get_osfhandle(2));
+    // Unbuffered, so that nothing printed before a crash is left in a buffer.
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    CloseHandle(CreateThread(nullptr, 0, tee_thread, nullptr, 0, nullptr));
+    return true;
+}
+
+void plat_tee_flush(int max_ms) {
+    if (!g_tee_read) return;
+    // Until the pipe has stayed empty for two looks in a row: the copying thread has then
+    // written out what it last read.
+    int empty = 0;
+    for (int ms = 0; ms < max_ms && empty < 2; ms += 10) {
+        DWORD avail = 0;
+        if (!PeekNamedPipe(g_tee_read, nullptr, 0, nullptr, &avail, nullptr)) break;
+        empty = avail || g_tee_busy ? 0 : empty + 1;
+        Sleep(10);
+    }
 }
 
 // ---- threads ----
@@ -189,6 +373,32 @@ bool plat_read_at(PlatFile* f, uint64_t offset, void* dst, uint32_t len) {
 }
 
 // ===========================================================================
+std::string plat_host_info() {
+    char out[256];
+    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+    OSVERSIONINFOW vi{};
+    vi.dwOSVersionInfoSize = sizeof(vi);
+    if (auto fn = (RtlGetVersionFn)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion")) fn(&vi);
+    char cpu[64] = "";
+#if defined(_M_X64) || defined(_M_IX86)
+    int r[4];
+    __cpuid(r, (int)0x80000000);
+    if ((unsigned)r[0] >= 0x80000004u)
+        for (int i = 0; i < 3; i++) __cpuid((int*)(cpu + 16 * i), (int)(0x80000002u + i));
+    cpu[48] = 0;
+#endif
+    for (size_t n = strlen(cpu); n && cpu[n - 1] == ' '; n--) cpu[n - 1] = 0;  // the brand string is padded
+    const char* c = cpu;
+    while (*c == ' ') c++;
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof(ms);
+    GlobalMemoryStatusEx(&ms);
+    snprintf(out, sizeof(out), "Windows %lu.%lu build %lu; CPU %s, %u threads; %.1f GB RAM",
+             (unsigned long)vi.dwMajorVersion, (unsigned long)vi.dwMinorVersion, (unsigned long)vi.dwBuildNumber,
+             *c ? c : "?", std::thread::hardware_concurrency(), ms.ullTotalPhys / 1073741824.0);
+    return out;
+}
+
 #else  // POSIX
 // ===========================================================================
 #include <csignal>
@@ -196,7 +406,9 @@ bool plat_read_at(PlatFile* f, uint64_t offset, void* dst, uint32_t len) {
 #include <sys/mman.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
+#include <sys/utsname.h>
 #ifndef __APPLE__
 #include <sys/syscall.h>
 #endif
@@ -270,7 +482,10 @@ void plat_watchdog(int seconds, int exit_code) {
     alarm((unsigned)seconds);
 }
 
-void plat_exit_now(int code) { _exit(code); }
+void plat_exit_now(int code) {
+    plat_tee_flush(1000);  // what was just printed, into the log file
+    _exit(code);
+}
 void plat_relaunch(char** argv) { fflush(nullptr); execv("/proc/self/exe", argv); execvp(argv[0], argv); }
 
 static void (*g_on_interrupt)();
@@ -278,6 +493,7 @@ static void (*g_on_fault)(const void*, int);
 
 static void sig_interrupt(int) { if (g_on_interrupt) g_on_interrupt(); }
 static void sig_fault(int sig, siginfo_t* si, void*) {
+    fprintf(stderr, "\nCRASH: signal %d (%s) at %p\n", sig, strsignal(sig), si ? si->si_addr : nullptr);
     if (g_on_fault) g_on_fault(si ? si->si_addr : nullptr, sig);
 }
 
@@ -291,6 +507,88 @@ void plat_install_crash_handlers(void (*on_interrupt)(), void (*on_fault)(const 
     sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &sa, nullptr);
     sigaction(SIGBUS, &sa, nullptr);
+    sigaction(SIGILL, &sa, nullptr);
+    sigaction(SIGFPE, &sa, nullptr);
+    sigaction(SIGABRT, &sa, nullptr);
+}
+
+// ---- output copied to a file (Debug > Save logs) ----
+// As on Windows: fds 1 and 2 go to a pipe, and a thread copies what comes through to the
+// terminal they had and to the file.
+static int g_tee_read = -1, g_tee_console = -1, g_tee_file = -1;
+static std::atomic<bool> g_tee_busy{false};  // the thread has read a chunk and not yet written it out
+
+static void* tee_thread(void*) {
+    char buf[4096];
+    for (;;) {
+        const ssize_t n = read(g_tee_read, buf, sizeof(buf));
+        if (n <= 0) break;
+        g_tee_busy = true;
+        if (g_tee_console >= 0) (void)!write(g_tee_console, buf, (size_t)n);
+        (void)!write(g_tee_file, buf, (size_t)n);
+        g_tee_busy = false;
+    }
+    return nullptr;
+}
+
+bool plat_tee_output(const char* path) {
+    if (g_tee_file >= 0) return true;
+    const int file = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (file < 0) return false;
+    int p[2];
+    if (pipe(p) != 0) {
+        close(file);
+        return false;
+    }
+    fflush(stdout);
+    fflush(stderr);
+    g_tee_console = dup(2);
+    g_tee_read = p[0];
+    g_tee_file = file;
+    dup2(p[1], 1);
+    dup2(p[1], 2);
+    close(p[1]);
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    pthread_t th;
+    if (pthread_create(&th, nullptr, tee_thread, nullptr) == 0) pthread_detach(th);
+    return true;
+}
+
+void plat_tee_flush(int max_ms) {
+    if (g_tee_read < 0) return;
+    int empty = 0;
+    for (int ms = 0; ms < max_ms && empty < 2; ms += 10) {
+        int avail = 0;
+        if (ioctl(g_tee_read, FIONREAD, &avail) != 0) break;
+        empty = avail || g_tee_busy ? 0 : empty + 1;
+        usleep(10000);
+    }
+}
+
+std::string plat_host_info() {
+    std::string os = "?";
+    struct utsname u {};
+    if (uname(&u) == 0) os = std::string(u.sysname) + " " + u.release + " " + u.machine;
+    std::string cpu = "?";
+    if (FILE* f = fopen("/proc/cpuinfo", "r")) {
+        char line[256];
+        while (fgets(line, sizeof(line), f))
+            if (!strncmp(line, "model name", 10)) {
+                const char* v = strchr(line, ':');
+                if (v) {
+                    cpu = v + 1;
+                    while (!cpu.empty() && (cpu.front() == ' ')) cpu.erase(0, 1);
+                    while (!cpu.empty() && (cpu.back() == '
+' || cpu.back() == ' ')) cpu.pop_back();
+                }
+                break;
+            }
+        fclose(f);
+    }
+    char out[384];
+    snprintf(out, sizeof(out), "%s; CPU %s, %u threads", os.c_str(), cpu.c_str(), std::thread::hardware_concurrency());
+    return out;
 }
 
 bool plat_thread_start(void* (*fn)(void*), void* arg, size_t stack_size) {

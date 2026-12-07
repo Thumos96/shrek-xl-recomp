@@ -5,6 +5,7 @@
 #include "hw/rvz.h"
 #include "input_script.h"
 #include "input_log.h"
+#include "log_file.h"
 #include "input_map.h"
 #include "pad_bindings.h"
 #include "gx/render_gl.h"
@@ -201,6 +202,46 @@ static void eye_dump(uint32_t n) {
 // Stringify, to quote the required GL version in a message without a format argument.
 #define GCN_STR_(x) #x
 #define GCN_STR(x) GCN_STR_(x)
+
+// ---- Debug > Save logs (log_file.h) ----
+static std::string g_log_settings;   // the settings file, quoted in the log's header
+static bool g_gl_ready;              // a GL context is current: the graphics card can be named
+
+// The graphics card and driver, as OpenGL names them: printed at every start, and into a log
+// started later.
+static void print_gpu() {
+    const char* vendor = (const char*)glGetString(GL_VENDOR);
+    const char* renderer = (const char*)glGetString(GL_RENDERER);
+    const char* version = (const char*)glGetString(GL_VERSION);
+    fprintf(stderr, "[gpu] %s / %s / OpenGL %s\n", vendor ? vendor : "?", renderer ? renderer : "?",
+            version ? version : "?");
+}
+
+// Starts the log (when the settings or GCN_SAVE_LOGS ask, or the option is turned on in the
+// menu) with a header: what, when, on what host and with which settings. The disc image is
+// named without its folder.
+void save_logs_begin() {
+    if (!log_file_path().empty() || !log_file_start("logs", 20)) return;
+    char when[64];
+    const time_t now = time(nullptr);
+    strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", localtime(&now));
+    const long off = plat_utc_offset_seconds();
+    fprintf(stderr, "=== %s log, started %s (UTC%c%02ld:%02ld) ===\n", GCN_APP_LABEL, when, off < 0 ? '-' : '+',
+            labs(off) / 3600, labs(off) % 3600 / 60);
+    fprintf(stderr, "[log] game: %s, disc ID %s\n", GCN_GAME_TITLE, GCN_DISC_ID);
+    fprintf(stderr, "[log] host: %s\n", plat_host_info().c_str());
+    if (g_gl_ready) print_gpu();
+    if (FILE* f = fopen(g_log_settings.c_str(), "r")) {
+        fprintf(stderr, "[log] %s:\n", g_log_settings.c_str());
+        char line[512];
+        while (fgets(line, sizeof(line), f)) {
+            if (line[0] == '#' || line[0] == '\n' || !strncmp(line, "image=", 6)) continue;
+            const size_t n = strlen(line);
+            fprintf(stderr, "    %s%s", line, n && line[n - 1] == '\n' ? "" : "\n");
+        }
+        fclose(f);
+    }
+}
 
 static void on_interrupt() {
     // GCN_RAM_DUMP=<path>: the guest RAM at the interrupt, for reading the game's state offline.
@@ -494,6 +535,13 @@ int main(int argc, char** argv) {
     }
     if (test_ffb) return input_map_test_ffb(controls);
     plat_install_crash_handlers(on_interrupt, on_fault);
+    // Debug > Save logs (off by default); GCN_SAVE_LOGS=1 or 0 overrides it for the run. Started
+    // before the disc is checked, so that a log of a failed start says why.
+    g_log_settings = settings_path;
+    {
+        const char* e = getenv("GCN_SAVE_LOGS");
+        if (e && *e ? atoi(e) != 0 : menu::saved_logs(settings_path)) save_logs_begin();
+    }
     if (record_to && !record::start(record_to, record_w, record_h, 60)) return 1;
     if (telemetry_to && !telemetry::configure(telemetry_to)) {
         fprintf(stderr, "--telemetry: could not set up the telemetry socket\n");
@@ -636,7 +684,8 @@ int main(int argc, char** argv) {
               glver / 10, glver % 10, glGetString(GL_VERSION) ? (const char*)glGetString(GL_VERSION) : "?",
               glGetString(GL_RENDERER) ? (const char*)glGetString(GL_RENDERER) : "?", kGLHelp);
     }
-    LOG(LOG_GX, "GL: %s / %s", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+    g_gl_ready = true;
+    print_gpu();
     if (gl_debug) gl_debug_enable(SDL_GL_GetProcAddress);
     // Beside the memory card: both are state this machine accumulates for this game.
     plat_make_dirs("saves");
@@ -691,6 +740,8 @@ int main(int argc, char** argv) {
 
     audio_open();
 
+    if (!log_file_path().empty())
+        fprintf(stderr, "[log] booting %s\n", std::filesystem::path(iso).filename().string().c_str());
     uint32_t entry = boot_load(iso);
     threads_start_boot(entry);
 
@@ -822,6 +873,16 @@ int main(int argc, char** argv) {
             lat::frame(lat_n, lat::Swap1);
             if (lat_n > 16) lat::flush(lat_n - 16);
             frames++;
+            // GCN_CRASH_AT=<frame>[,abort]: crash on purpose at that presented frame, with a
+            // write to address 0 or with abort(), to check the crash report and the log.
+            // Counted apart from `frames`, which the title's fps resets every two seconds.
+            static const char* crash_at = getenv("GCN_CRASH_AT");
+            static uint32_t crash_count = 0;
+            if (crash_at && ++crash_count == (uint32_t)atoi(crash_at)) {
+                fprintf(stderr, "[test] GCN_CRASH_AT: crashing at frame %u\n", crash_count);
+                if (strstr(crash_at, "abort")) abort();
+                *(volatile int*)(uintptr_t)0 = 0;
+            }
             auto now = std::chrono::steady_clock::now();
             double secs = std::chrono::duration<double>(now - t0).count();
             if (secs >= 2.0) {

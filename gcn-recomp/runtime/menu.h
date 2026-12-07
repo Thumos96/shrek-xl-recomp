@@ -52,6 +52,9 @@ std::string saved_image(const char* settings_path);
 // Debug > Save input logs as a settings file has it (debug.save_input_logs, off when it does
 // not say), read before the start: whether the run writes input logs (input_log.h).
 bool saved_input_logs(const char* settings_path);
+// Debug > Save logs as a settings file has it (debug.save_logs, off when it does not say),
+// read before the start: whether the run writes a log (log_file.h).
+bool saved_logs(const char* settings_path);
 
 // The shader settings (Graphics tab) a settings file names, read before init for
 // gx::render_init: Shader compilation (gx::render_set_shader_mode) and whether the shader

@@ -15,6 +15,7 @@
 #include "menu.h"
 #include "runtime.h"
 #include "input_log.h"
+#include "log_file.h"
 #include "pad_bindings.h"
 #include "gx/render.h"
 #include "gx/render_gl.h"
@@ -35,6 +36,7 @@
 
 // The surround decoder (audio.cpp) and the device that plays it (audio_sdl.cpp).
 void audio_set_surround(bool on);
+void save_logs_begin();   // main.cpp: Debug > Save logs turned on during the run
 bool audio_reopen();
 // png.cpp. Declared out here: declared inside a function in the namespace below, it names
 // menu::(anonymous)::write_png, which MSVC let link to this one and Clang/GCC do not.
@@ -73,6 +75,10 @@ struct Settings {
     // Debug: input logs and their snapshots written (input_log_configure). Read before the
     // start by the frontend (saved_input_logs); a change applies at once.
     bool input_logs = false;
+    // Debug: what the game prints, and a crash report, written to logs/ (log_file.h). Read
+    // before the start (saved_logs); turned on, it starts at once, and turned off, it ends
+    // with the run.
+    bool save_logs = false;
 };
 void apply_texpack(const Settings& s) { gx::texpack_set(s.dump_textures, s.load_textures, s.prefetch_textures); }
 // Surround: the game's stereo as it is, or decoded to 5.1 by the Pro Logic II style decoder
@@ -193,6 +199,7 @@ std::vector<std::pair<std::string, std::string>> collect(const Settings& s) {
     v.emplace_back("emulation.late_frames_at_once", s.rush ? "1" : "0");
     v.emplace_back("sound.surround", kSurroundNames[s.surround]);
     v.emplace_back("debug.save_input_logs", s.input_logs ? "1" : "0");
+    v.emplace_back("debug.save_logs", s.save_logs ? "1" : "0");
     return v;
 }
 
@@ -248,6 +255,7 @@ void parse(Settings& s, const std::map<std::string, std::string>& ini) {
         for (int i = 0; i < 2; i++)
             if (*v == kSurroundNames[i]) s.surround = i;
     if (const std::string* v = get("debug.save_input_logs")) s.input_logs = atoi(v->c_str()) != 0;
+    if (const std::string* v = get("debug.save_logs")) s.save_logs = atoi(v->c_str()) != 0;
 }
 
 std::string g_image;   // the disc image the player chose (first boot), saved as general.image
@@ -996,6 +1004,17 @@ void draw_menu() {
             input_log_set_enabled(g_set.input_logs);
             changed = true;
         }
+        if (checkbox("Save logs", &g_set.save_logs,
+                     "Writes what the game reports while it runs to a text file in the logs folder, for a\n"
+                     "bug report: this PC's graphics card, driver, CPU and Windows or Linux version, the\n"
+                     "settings, the messages from the game and, if it crashes, where and how. One file a\n"
+                     "launch, named by the date and time; the newest 20 are kept.\n"
+                     "Turned on, the log starts at once. Turned off, it stops with the next launch.\n"
+                     "It can name the folders the game and its disc image are in.")) {
+            if (g_set.save_logs) save_logs_begin();
+            changed = true;
+        }
+        if (!log_file_path().empty()) ImGui::TextDisabled("Writing %s", log_file_path().c_str());
         game_toggles("Debug");
         ImGui::EndTabItem();
     }
@@ -1278,6 +1297,12 @@ void shader_progress(int done, int total) {
                         "The shaders are being prepared for the new anti-aliasing setting, once for each setting: "
                         "the game is paused meanwhile. Preparing all MSAA levels (options menu, Graphics tab) does "
                         "this at the start instead.");
+}
+
+bool saved_logs(const char* settings_path) {
+    Settings s;
+    parse(s, load_ini(settings_path ? settings_path : ""));
+    return s.save_logs;
 }
 
 bool saved_input_logs(const char* settings_path) {

@@ -53,6 +53,10 @@ at any time for the options menu. On first boot it offers two presets:
 **Debug**
 - Optional input logs, for replaying a session exactly in a bug report. They're off by
   default. **F9** marks a moment in the log.
+- Optional saved logs (**Debug > Save logs**), for reporting a crash or a problem. Each launch
+  writes a text file to the `logs` folder next to the game. It holds the graphics card and
+  driver, the CPU and Windows version, the settings, what the game printed while it ran and,
+  if it crashed, where and how. The newest 20 are kept.
 
 **Disc images**
 - Plain `.iso` and `.ciso` images, and Dolphin's `.rvz` and `.wia` images.
