@@ -633,14 +633,27 @@ so a replay's sound can be checked block by block for repeats and broken joins.
 
 **A jump stops at the next event.** A catch-up jump goes no further than the next timed
 event or the decrementer, and none is made while an event is already due or while an
-interrupt is waiting that the guest would take now (`jump_room` in `cpu.cpp`); the poll
-that held it back asks for the next back-edge's poll, which goes on catching up. Before,
+interrupt is waiting for the guest, whether or not it can take one now (`jump_room` in
+`cpu.cpp`); the poll that held it back asks for the next back-edge's poll, which goes on
+catching up. Before,
 every event a jump passed came due at once, and the guest took only the interrupt of the
 highest priority. A game writing its memory card while the host was behind showed it:
 every idle wait jumped, every jump brought the card's next interrupt due, the guest took
 that one each time, and the audio DMA's interrupt waited 44 ms while the DMA played one
 5 ms block nine times over (a buzz). Replays are unchanged: they make the jumps their logs
 recorded.
+
+The interrupt counts while MSR[EE] is clear as well. A host stall that falls where the guest
+has interrupts off (in a callback, or waiting on the renderer from one) leaves virtual time
+behind with an interrupt waiting that the guest cannot take yet. Jumped across, the stall
+passed one event at a time with nobody answering: the audio DMA's next buffer was never
+queued, and it played the same 5 ms block once for every 5 ms the host had stalled, a
+200 Hz buzz (eight repeats for a 50 ms render stall, with EE clear and the DSP interrupt
+pending at every one). Held back, the shortfall waits for the guest to turn interrupts on
+and is then made up an event at a time, the guest answering each; under the same stalls
+the DMA repeated nothing, delivered its full rate every second, and virtual time kept to
+the host's. A buzz of this kind shows in `GCN_AIDWAV`'s index as a run of blocks at one
+address with the queued flag clear.
 
 The memory card itself was why that host was behind: the whole image (512 KB) was written
 to disk and renamed into place after every 128-byte page the game programmed, on the guest

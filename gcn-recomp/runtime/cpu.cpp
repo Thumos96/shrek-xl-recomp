@@ -608,18 +608,26 @@ static void clock_jump(uint64_t edges) {
     g_jump_edges += edges;
 }
 
-bool irq_deliverable(const CPU* c);   // threads.cpp
+bool irq_waiting();   // threads.cpp
 // How far a catch-up jump may go from here (clock_pace): to the next timed event or the
 // decrementer, and no further; none while one is due already (this poll fires it next) or
-// while an interrupt waits that the guest would take now (this poll delivers it). Past
-// them, the events in between all come due at once, before the guest has answered any,
-// and the interrupt of the highest priority wins every time: a guest the host kept
-// jumping in its idle wait (the host behind while the game wrote its memory card) took
-// the card's interrupt after every jump and never the audio DMA's, for 44 ms, and the
-// DMA played one block nine times over. A jump held back asks for the next back-edge's
-// poll, which goes on catching up, so a long shortfall is still made up in a few polls.
+// while an interrupt waits for the guest. Past them, the events in between all come due at
+// once, before the guest has answered any, and the interrupt of the highest priority wins
+// every time: a guest the host kept jumping in its idle wait (the host behind while the
+// game wrote its memory card) took the card's interrupt after every jump and never the
+// audio DMA's, for 44 ms, and the DMA played one block nine times over.
+//
+// That holds with MSR[EE] clear as well. A host stall that falls where the guest has
+// interrupts off (inside a callback, or waiting on the renderer from one) leaves virtual
+// time behind with an interrupt waiting that the guest cannot take yet; jumped across, the
+// whole stall passed one event at a time with nobody answering, and the audio DMA, its
+// next buffer never queued, played the same 5 ms block eight times running -- a 200 Hz
+// buzz for each 40 ms the host stalled. Held back, the shortfall waits until the guest
+// turns interrupts on, and is then made up an event at a time with the guest answering
+// each. A jump held back asks for the next back-edge's poll, which goes on catching up, so
+// a long shortfall is still made up in a few polls.
 static uint64_t jump_room() {
-    if (irq_deliverable(cpu_current())) { irq_request(); return 0; }
+    if (irq_waiting()) { irq_request(); return 0; }
     const uint64_t at = std::min(g_next_event_at.load(), g_dec_deadline.load());
     if (at == UINT64_MAX) return UINT64_MAX;
     const uint64_t now = virtual_ticks();

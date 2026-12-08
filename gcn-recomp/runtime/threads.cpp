@@ -295,10 +295,10 @@ uint32_t dec_read(CPU* c) {
 extern std::atomic<uint32_t> g_pi_intsr, g_pi_intmr;
 extern std::atomic<uint64_t> g_next_event_at;
 
-// Whether an interrupt is waiting that the guest would take now: one is pending and
-// MSR[EE] is set (clock_pace holds its catch-up jump back for it).
-bool irq_deliverable(const CPU* c) {
-    return c && (c->msr & MSR_EE) && ((g_pi_intsr.load() & g_pi_intmr.load()) != 0 || g_dec_pending);
+// Whether an interrupt is waiting for the guest, whether or not MSR[EE] lets it take one
+// now (clock_pace holds its catch-up jump back for it).
+bool irq_waiting() {
+    return (g_pi_intsr.load() & g_pi_intmr.load()) != 0 || g_dec_pending;
 }
 
 static void irq_deliver(CPU* c, uint32_t exc) {
