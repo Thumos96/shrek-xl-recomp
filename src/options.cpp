@@ -56,6 +56,23 @@ struct Options {
                          "Emulation", true);
         menu::add_toggle_alias("disable_input_buffering", "input_buffering", true);
 
+        // Loading (gcn-recomp clock_set_loading_after). The game hands over no frames while it
+        // loads a level and while the New Game storybook plays; its play never goes 100 ms
+        // without one (its longest frames are about 60 ms). The storybook turns its pages by
+        // counting retraces, so at 360 Hz it ran six times the console's pace, and a level's
+        // load is CPU work, as long as the CPU speed set makes it (2.8 s at 1x, 0.6 s at 8x
+        // with the storybook skipped). Counted as loading, both go at the console's pace;
+        // with Fast loading the CPU keeps the speed set during a load, and the storybook, which
+        // waits on retraces rather than work, keeps the console's pace all the same. (Not the
+        // most there is: the logo movies wait on the clock in a busy loop, and at 64x a
+        // desktop kept them at a fourteenth of real time.)
+        clock_set_loading_after(0.1);
+        menu::add_toggle("fast_loading", "Fast loading",
+                         "Off: loading screens take as long as on the console.\n"
+                         "On: levels load at the CPU speed set on this tab, like the rest of the game.\n"
+                         "Recorded in the input log, so a replay plays the same either way.",
+                         false, [](bool on) { clock_set_fast_loading(on); }, "Emulation", true);
+
         // Presets (first-boot screen, top of the options menu). Both name the same settings,
         // so that switching between them leaves nothing of the other behind; window mode,
         // V-Sync and the FPS counter are the player's own and left out.
@@ -75,9 +92,10 @@ struct Options {
                           {"game.sun_highlights", "1"},
                           {"game.input_buffering", "0"},
                           {"game.physics_steps", "0"},
-                          {"game.physics_smoothing", "0"}});
+                          {"game.physics_smoothing", "0"},
+                          {"game.fast_loading", "0"}});
         menu::add_preset("Modern PC",
-                         "Up to 144 FPS, 16:9 widescreen, 1920x1440 with 4x MSAA and FXAA, 16x anisotropic filtering, per-pixel lighting and a 4x CPU.",
+                         "Up to 144 FPS, 16:9 widescreen, 1920x1440 with 4x MSAA and FXAA, 16x anisotropic filtering, per-pixel lighting, a 4x CPU and fast loading.",
                          {{"display.resolution", "3"},
                           {"display.aspect", "16:9"},
                           {"graphics.per_pixel_lighting", "1"},
@@ -93,7 +111,8 @@ struct Options {
                           {"game.sun_highlights", "1"},
                           {"game.input_buffering", "1"},
                           {"game.physics_steps", "1"},
-                          {"game.physics_smoothing", "1"}});
+                          {"game.physics_smoothing", "1"},
+                          {"game.fast_loading", "1"}});
     }
 } g_options;
 

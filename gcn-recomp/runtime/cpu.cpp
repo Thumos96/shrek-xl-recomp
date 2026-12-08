@@ -438,16 +438,79 @@ void clock_set_scale(double s) { g_time_scale = s; }
 double clock_scale() { return g_time_scale; }
 static inline uint64_t virtual_ticks() { return g_vbase_ticks + (((g_vcount - g_vbase_count) * g_tpe) >> kTpeShift); }
 double input_setting(const char* key, double value);   // input_log.h
+static uint64_t tpe_for_scale(double s) {
+    return std::max<uint64_t>(1, (uint64_t)((double)(kTicksPerEdge << kTpeShift) / std::min(s, 64.0) + 0.5));
+}
+// The rate the clock charges edges at: the CPU speed set (g_tpe_set), or while the guest
+// loads the loading one (clock_loading below).
+static uint64_t g_tpe_set = kTicksPerEdge << kTpeShift;
+static void set_tpe(uint64_t tpe) {
+    if (tpe == g_tpe) return;
+    g_vbase_ticks = virtual_ticks();
+    g_vbase_count = g_vcount;
+    g_tpe = tpe;
+    clock_update_limit();  // the pending limit was counted at the old rate
+}
+static bool g_loading;
+static uint64_t loading_tpe();
 void clock_set_cpu_scale(double s) {
     if (s <= 0) return;
     s = input_setting("cpu_scale", s);
-    g_vbase_ticks = virtual_ticks();
-    g_vbase_count = g_vcount;
-    if (s > 64) s = 64;
-    g_tpe = std::max<uint64_t>(1, (uint64_t)((double)(kTicksPerEdge << kTpeShift) / s + 0.5));
-    clock_update_limit();  // the pending limit was counted at the old rate
+    g_tpe_set = tpe_for_scale(s);
+    set_tpe(g_loading ? loading_tpe() : g_tpe_set);
 }
-double clock_cpu_scale() { return (double)(kTicksPerEdge << kTpeShift) / (double)g_tpe; }
+// The CPU speed set, not a load's (clock_loading).
+double clock_cpu_scale() { return (double)(kTicksPerEdge << kTpeShift) / (double)g_tpe_set; }
+
+// Loading. A game that shows a screen of its own while it loads hands over no frames until
+// it is done, and what it does meanwhile goes by the CPU and the retrace: its loading is
+// work charged at the CPU speed set, and a screen it animates by counting retraces (a
+// storybook turning its pages, say) counts them at the refresh rate set -- six times the
+// console's pace at 360 Hz. So once the guest has handed over no frame for the stretch of
+// guest time a game sets (clock_set_loading_after; off by default, since a frame that long
+// in play would count too), it is loading: until its next frame, the retrace comes at the
+// console's rate (vi.cpp) and the CPU runs at the console's speed, or with fast loading at
+// the speed set, so a load takes as long as the console's or as little as the CPU speed set
+// makes it. Decided from the guest's own frames and virtual time, so a replay decides the
+// same; fast loading is the game's switch to log. A clock with a CPU speed below the
+// console's keeps it while loading.
+static uint64_t g_loading_after;   // ticks; 0: off
+static bool g_fast_loading;
+static uint32_t g_load_frames;     // the frame count last seen, and when it was seen
+static uint64_t g_load_seen_at;
+void clock_set_loading_after(double seconds) { g_loading_after = seconds > 0 ? (uint64_t)(seconds * TB_FREQ) : 0; }
+void clock_set_fast_loading(bool on) {
+    g_fast_loading = on;
+    if (g_loading) set_tpe(loading_tpe());
+}
+bool clock_loading() { return g_loading; }
+// Fast loading keeps the CPU speed set rather than going past it: a load's screen can wait on
+// the clock in a busy loop (a movie player), which at 64x costs 64 times the host's work for
+// each second of guest time, and a desktop kept up with a 1/14 of real time -- the logos in
+// slow motion. The speed set is one the player's host runs in play.
+static uint64_t loading_tpe() { return g_fast_loading ? g_tpe_set : std::max(g_tpe_set, tpe_for_scale(1.0)); }
+uint32_t gx_frames_submitted();
+// From every poll (clock_pace), before the pacer reads the clock.
+static void loading_check() {
+    const uint32_t frames = gx_frames_submitted();
+    const uint64_t now = virtual_ticks();
+    if (frames != g_load_frames || !g_loading_after) {
+        g_load_frames = frames;
+        g_load_seen_at = now;
+        if (g_loading) {
+            g_loading = false;
+            set_tpe(g_tpe_set);
+            static const bool log = getenv("GCN_CLOCKLOG") != nullptr;
+            if (log) fprintf(stderr, "[clock] loading ends at %.3f s, frame %u\n", (double)now / TB_FREQ, frames);
+        }
+    } else if (!g_loading && now - g_load_seen_at > g_loading_after) {
+        g_loading = true;
+        set_tpe(loading_tpe());
+        static const bool log = getenv("GCN_CLOCKLOG") != nullptr;
+        if (log) fprintf(stderr, "[clock] loading from %.3f s, frame %u (CPU x%g)\n", (double)now / TB_FREQ, frames,
+                         (double)(kTicksPerEdge << kTpeShift) / (double)g_tpe);
+    }
+}
 // The clock as a back-edge count and the time base at it, for a log that starts at a
 // restart in this process (input_log_restart): the time base runs on through the restart,
 // while a process replaying from there starts at zero. Set, it rebases there, so a rate
@@ -516,8 +579,18 @@ extern "C" void idle_hint(CPU* c) {
 extern std::atomic<uint64_t> g_dec_deadline;
 extern std::atomic<uint64_t> g_next_event_at;
 
+// A catch-up jump that stopped short of the host (clock_pace): the poll at the next back-edge
+// goes on with it. Asked for with irq_request alone, it was lost straight away -- irq_poll
+// runs the due events and sets the limit afresh after clock_pace -- and the next try came
+// at the next event the guest reached by running. Catching up then went an event at a time,
+// so it kept up only where events came often: at a CPU speed of 8 a busy wait on the clock
+// (a movie timed by it) kept real time with the retrace at 360 Hz and ran at three fifths
+// of it with the retrace at 60. Chased, it keeps real time at either.
+static bool g_chase;
+
 void clock_update_limit() {
     if (!g_virtual_clock) { g_vlimit = UINT64_MAX; return; }  // the ticker asks for polls
+    if (g_chase) { g_vlimit = 0; return; }
     uint64_t at = std::min(g_next_event_at.load(), g_dec_deadline.load());
     uint64_t limit = at == UINT64_MAX ? UINT64_MAX
                    : at <= g_vbase_ticks ? g_vbase_count
@@ -624,7 +697,7 @@ bool irq_waiting();   // threads.cpp
 // next buffer never queued, played the same 5 ms block eight times running -- a 200 Hz
 // buzz for each 40 ms the host stalled. Held back, the shortfall waits until the guest
 // turns interrupts on, and is then made up an event at a time with the guest answering
-// each. A jump held back asks for the next back-edge's poll, which goes on catching up, so
+// each. A jump held back asks for the next back-edge's poll (g_chase), which goes on catching up, so
 // a long shortfall is still made up in a few polls.
 static uint64_t jump_room() {
     if (irq_waiting()) { irq_request(); return 0; }
@@ -642,6 +715,8 @@ static uint64_t jump_room() {
 void clock_pace() {
     clock_log();
     if (!g_virtual_clock) return;
+    g_chase = false;
+    loading_check();
     // A replayed jump goes into the replay's own log as well, so that a log recorded while
     // replaying (a route extended by playing on from a replay) replays exactly in its turn.
     if (const uint64_t edges = input_replay_take_jump(g_vcount)) {
@@ -666,7 +741,7 @@ void clock_pace() {
     } else if (ahead < -(g_in_idle ? kIdleCatchupNs : kCatchupNs) && g_catchup && !input_replay_active()) {
         const double ticks = (double)-ahead * (TB_FREQ / 1e9) * g_time_scale;
         const uint64_t want = edges_for_ticks((uint64_t)ticks + 1), edges = std::min(want, jump_room());
-        if (edges < want) irq_request();
+        if (edges < want) { g_chase = true; irq_request(); }
         if (edges) {
             input_log_jump(g_vcount, edges);
             clock_jump(edges);

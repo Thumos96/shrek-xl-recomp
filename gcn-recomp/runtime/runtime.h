@@ -93,6 +93,14 @@ void step_override(double s);
 // the guest starts: a logged menu::add_toggle's `apply` runs there.
 void step_set_site_scaled(uint32_t pc, bool scaled);
 double clock_cpu_scale();
+// Loading (cpu.cpp): once the guest has handed over no frame for `seconds` of guest time it
+// counts as loading until its next frame, and meanwhile the retrace comes at the console's
+// rate and the CPU runs at the console's speed, or with fast loading at the speed set.
+// 0 (the default) never counts a load. A game sets the stretch longer than any frame of its
+// play; fast loading is a switch of its menu, logged, since it changes the run.
+void clock_set_loading_after(double seconds);
+void clock_set_fast_loading(bool on);
+bool clock_loading();
 // The clock as a back-edge count and the time base there (cpu.cpp): what a log started at a
 // restart in this process records, and what a replay of it starts the clock at.
 void clock_get_point(uint64_t& count, uint64_t& ticks);

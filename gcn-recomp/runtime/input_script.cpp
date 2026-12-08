@@ -9,7 +9,8 @@
 #include <vector>
 
 namespace {
-struct ScriptedPress { uint32_t at, dur; uint16_t buttons; int sx, sy; };
+// `at` and `dur` count submitted frames, or for a timed press (`@seconds`) time-base ticks.
+struct ScriptedPress { uint64_t at, dur; uint16_t buttons; int sx, sy; bool timed; };
 std::vector<ScriptedPress> g_script;
 bool g_log;
 }  // namespace
@@ -27,7 +28,15 @@ void input_script_init(const char* spec) {
         pos = end + 1;
         size_t c1 = item.find(':'), c2 = item.rfind(':');
         if (c1 == std::string::npos || c2 == c1) continue;
-        ScriptedPress p{(uint32_t)atoi(item.c_str()), (uint32_t)atoi(item.c_str() + c2 + 1), 0, 0, 0};
+        ScriptedPress p{(uint64_t)atoi(item.c_str()), (uint64_t)atoi(item.c_str() + c2 + 1), 0, 0, 0, false};
+        // "@12.5:A:0.2": at 12.5 s of guest time, for 0.2 s. For a stretch with no frames to
+        // count (a game showing a screen while it loads), and the same moment at any refresh
+        // rate.
+        if (item[0] == '@') {
+            p.timed = true;
+            p.at = (uint64_t)(atof(item.c_str() + 1) * TB_FREQ);
+            p.dur = (uint64_t)(atof(item.c_str() + c2 + 1) * TB_FREQ);
+        }
         std::string btns = item.substr(c1 + 1, c2 - c1 - 1);
         size_t bp = 0;
         while (bp <= btns.size()) {
@@ -56,9 +65,11 @@ void input_script_init(const char* spec) {
 void input_script_apply(PadState& p) {
     if (g_script.empty()) return;
     uint32_t frame = gx::g_frames_submitted.load();  // time base: presented game frames
+    const uint64_t now = now_ticks();
     for (auto& s : g_script) {
-        if (frame >= s.at && frame < s.at + s.dur) {
-            if (g_log) fprintf(stderr, "[input] frame %u press %04X\n", frame, s.buttons);
+        const uint64_t t = s.timed ? now : frame;
+        if (t >= s.at && t < s.at + s.dur) {
+            if (g_log) fprintf(stderr, "[input] frame %u (%.2f s) press %04X\n", frame, (double)now / TB_FREQ, s.buttons);
             p.buttons |= s.buttons;
             if (s.sx) p.stick_x = (uint8_t)(128 + s.sx);
             if (s.sy) p.stick_y = (uint8_t)(128 + s.sy);

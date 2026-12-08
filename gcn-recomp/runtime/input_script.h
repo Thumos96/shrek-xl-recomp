@@ -7,7 +7,8 @@
 #include "hw/pad.h"
 
 // Parses "frame:BUTTON[+BUTTON]:duration,..." where frame is the presented-frame
-// count at which to press, e.g. "900:START:10,1200:A:10".
+// count at which to press, e.g. "900:START:10,1200:A:10". An item starting with '@' is
+// timed in guest seconds instead, at and duration both: "@40:START:0.15".
 // Buttons: A B X Y Z L R START UP DOWN LEFT RIGHT; stick: SL SR SU SD.
 // GCN_INPUT_LOG=1 logs each press as it fires.
 //

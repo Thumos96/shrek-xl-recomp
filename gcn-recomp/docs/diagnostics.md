@@ -174,6 +174,12 @@ numbers the dumps carry; `GCN_INPUT_LOG=1` shows the count. It prints each press
 scripted press is recorded in the input log like any other, so a script is one way to make
 a log.
 
+An item that starts with `@` is timed in guest seconds instead: `@40:START:0.15` presses
+START at 40 s of virtual time for 0.15 s. That is the form for a stretch that hands over no
+frames to count (logos, a loading screen) and for the same moment at any refresh rate,
+where a frame count drifts with the frame rate. `GCN_INPUT_LOG=1` prints the seconds beside
+the frame count.
+
 ## Frame dumps
 
 `--hidden --dump-dir=DIR --dump-every=N` runs with the window hidden and writes every Nth
@@ -652,7 +658,19 @@ queued, and it played the same 5 ms block once for every 5 ms the host had stall
 pending at every one). Held back, the shortfall waits for the guest to turn interrupts on
 and is then made up an event at a time, the guest answering each; under the same stalls
 the DMA repeated nothing, delivered its full rate every second, and virtual time kept to
-the host's. A buzz of this kind shows in `GCN_AIDWAV`'s index as a run of blocks at one
+the host's.
+
+**A jump cut short is chased.** A jump that stopped short of the host, at an event or held
+back by an interrupt, asks for a poll at the very next back-edge (`g_chase` in `cpu.cpp`),
+which jumps on as soon as the event has fired and its interrupt has been answered. At
+first it asked with `irq_request` alone, which `irq_poll` undid in the same poll by setting
+the limit afresh after running the due events, so the next try came at the next event the
+guest reached by running: catching up went one event per event, and kept up only where
+events came often. At a CPU speed of 8, a guest waiting on the clock in a busy loop (a
+movie timed by it) kept real time with the retrace at 360 Hz but ran at three fifths of it
+with the retrace at 60; chased, it keeps real time at either, and the frame rate elsewhere is
+unchanged. The extra polls change nothing but the jumps, which the log records, so replays
+are unchanged too. A buzz of this kind shows in `GCN_AIDWAV`'s index as a run of blocks at one
 address with the queued flag clear.
 
 The memory card itself was why that host was behind: the whole image (512 KB) was written
@@ -687,6 +705,25 @@ halving it put every pending timer minutes away, doubling it put the guest minut
 the host and the pacer slept at every poll, and either way the game stood still for about as
 long as it had run. An unpaced run never shows this, since its idle jumps cross any gap at
 no cost, which is why switching mid-run looked safe in the harness.
+
+**Loading.** A game that shows a screen of its own while it loads hands over no frames until
+it is done, and what it does meanwhile goes by the CPU speed and the retrace: its loading is
+work, which a raised CPU speed shortens, and a screen it animates by counting retraces (a
+picture book turning its pages, say) runs as many times faster as the refresh rate is above
+the console's. `clock_set_loading_after(seconds)`, from the game's sources, counts the guest
+as loading once it has handed over no frame (`gx_frames_submitted`) for that much virtual
+time; until its next frame the retrace comes at the console's 59.94 Hz and is never rushed
+(`hw/vi.cpp`), and the CPU runs at the console's speed (or the speed set, if lower), so a
+load and its screen take as long as on the console. `clock_set_fast_loading(true)` keeps
+the CPU speed set during a load instead, so the load is as short as that speed makes it
+while a retrace-counted screen still keeps the console's pace. Not the most the clock
+allows: a screen that waits on the clock in a busy loop costs the host the CPU speed's
+multiple in work per second of guest time, and at 64 a desktop kept a logo movie at a
+fourteenth of real time. It is off by default (0 seconds): a game whose play has frames
+that long would count them as loads. Pick the threshold above the game's longest frame in
+play. The decision follows the guest's own frames and virtual time, so a replay makes the
+same one, and fast loading is the game's own setting to record in the input log.
+`GCN_CLOCKLOG=1` prints where each load starts and ends, and the CPU speed it ran at.
 
 `GCN_CLOCK=host` restores wall-clock time (the ticker thread polls for due events every
 200 µs). `GCN_TIMESCALE=N` paces virtual time at N× real time (0: unpaced; `--fast` on
@@ -1534,6 +1571,16 @@ compared as settings.ini would spell both, so `4` and `4.0` are the same CPU spe
 resolution set is the one the frontend chose -- or Custom when they match none. Picking one
 applies its values as their controls would and saves; a logged switch among them changes at
 the next pad poll as from the menu. A game with no presets has no row.
+
+A settings.ini older than a setting or a game switch lacks its line, and would otherwise
+read as Custom once a preset names the new one. So the lines a file lacks (`kNewerKeys` in
+`menu.cpp`, and every game switch, since a switch is always saved) all take their values
+from the first preset that the file matches with them left out; with none, each keeps its
+default (`load_newer_keys`). Adding a switch to a preset then turns it on for players
+whose file was saved under that preset, and leaves it off for the rest. The values are
+taken before the switches are applied, so a switch's own code sees the preset's value.
+Before, the newer keys were looked up one at a time, each against the others' defaults, so
+a file older than two of them matched no preset.
 
 The first launch shows a screen in the window before the game starts (menu::first_boot):
 the player picks their copy of the disc -- the system's file dialog (Windows' own;

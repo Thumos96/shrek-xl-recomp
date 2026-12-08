@@ -110,7 +110,10 @@ static void vi_scale_at() {
 static void vi_retrace() {
     vi_scale_at();
     g_frame_start = now_ticks();
-    g_vi_missed = g_vi_rush && g_field_ticks >= kRushMinField && !cpu_in_idle();
+    // While the guest loads (clock_loading, cpu.cpp) the retrace keeps the console's rate and
+    // is never rushed: a loading screen that counts retraces runs at the console's pace.
+    const bool loading = clock_loading();
+    g_vi_missed = g_vi_rush && !loading && g_field_ticks >= kRushMinField && !cpu_in_idle();
     g_field = vi_progressive() ? 0 : g_field ^ 1;
     g_vi_retrace_count++;
     uint32_t tfbl = ((uint32_t)g_vi[0x1C >> 1] << 16) | g_vi[0x1E >> 1];
@@ -121,7 +124,7 @@ static void vi_retrace() {
         if (hi & 0x1000) hi |= 0x8000;
     }
     vi_update_irq();
-    schedule_retrace(g_frame_start + g_field_ticks);
+    schedule_retrace(g_frame_start + (loading ? kFieldTicks : g_field_ticks));
 }
 
 void vi_init() {

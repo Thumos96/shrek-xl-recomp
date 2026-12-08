@@ -98,7 +98,8 @@ const char* const kMsaaNames[] = {"off", "2x", "4x", "8x"};
 const int kNumMsaa = 4;
 // Settings added after a settings.ini may have been saved. A file without one takes the
 // value of the preset it matches in everything else (load_newer_keys), so that a file saved
-// under a preset still reads as that preset rather than Custom.
+// under a preset still reads as that preset rather than Custom. A game's switches count as
+// well: every one is saved, so a file that lacks one is older than it.
 const char* const kNewerKeys[] = {"graphics.anisotropic_filtering", "graphics.msaa"};
 // Shader compilation (gx::render_set_shader_mode), as settings.ini spells it.
 const char* const kShaderModes[] = {"synchronous", "hybrid", "exclusive"};
@@ -600,25 +601,28 @@ bool preset_matches(const Preset& p) {
     return true;
 }
 
-// kNewerKeys the file `ini` lacks: each from the preset the settings match with that key
-// left out, if any; else it keeps its default.
-void load_newer_keys(const std::map<std::string, std::string>& ini) {
-    for (const char* key : kNewerKeys) {
-        if (ini.count(key)) continue;
-        for (const Preset& p : presets()) {
-            Preset rest = p;
-            std::map<std::string, std::string> value;
-            for (auto it = rest.values.begin(); it != rest.values.end();)
-                if (it->first == key) {
-                    value[key] = it->second;
-                    it = rest.values.erase(it);
-                } else {
-                    ++it;
-                }
-            if (!value.empty() && preset_matches(rest)) {
-                parse(g_set, value);
-                break;
+// The kNewerKeys and the game's switches that the file lacks (`missing`, as settings.ini
+// spells them): all from the first preset the settings match with those left out, if any;
+// else each keeps its default. Taken together, so that a file older than two of them still
+// finds its preset; one at a time, each was compared against the other's default.
+void load_newer_keys(const std::vector<std::string>& missing) {
+    if (missing.empty()) return;
+    for (const Preset& p : presets()) {
+        Preset rest = p;
+        std::map<std::string, std::string> value;
+        for (auto it = rest.values.begin(); it != rest.values.end();)
+            if (std::find(missing.begin(), missing.end(), it->first) != missing.end()) {
+                value[it->first] = it->second;
+                it = rest.values.erase(it);
+            } else {
+                ++it;
             }
+        if (!value.empty() && preset_matches(rest)) {
+            parse(g_set, value);
+            for (const auto& kv : value)
+                if (kv.first.compare(0, 5, "game.") == 0)
+                    if (Toggle* t = find_toggle(kv.first.c_str() + 5)) t->value = atoi(kv.second.c_str()) != 0;
+            return;
         }
     }
 }
@@ -1077,9 +1081,16 @@ void init(SDL_Window* win, SDL_GLContext ctx, const char* settings_path, int sca
         bool v = atoi(kv.second.c_str()) != 0;
         if (menu::resolve_toggle_alias(k, v)) from_alias[k] = v;
     }
+    std::vector<std::string> missing;
+    for (const char* key : kNewerKeys)
+        if (!get(key)) missing.push_back(key);
     for (Toggle& t : toggles()) {
         if (from_alias.count(t.key)) t.value = from_alias[t.key];
         if (const std::string* v = get(("game." + t.key).c_str())) t.value = atoi(v->c_str()) != 0;
+        else if (!from_alias.count(t.key)) missing.push_back("game." + t.key);
+    }
+    load_newer_keys(missing);   // before the switches are applied, since it sets some
+    for (Toggle& t : toggles()) {
         // GCN_OPTIONS=<key>=<0|1>,...: a game's switches for this run only.
         if (const char* e = getenv("GCN_OPTIONS")) {
             const std::string s = std::string(",") + e, k = "," + t.key + "=";
@@ -1093,7 +1104,6 @@ void init(SDL_Window* win, SDL_GLContext ctx, const char* settings_path, int sca
     if (g_set.window_mode != kWindowed) apply_window_mode();
     else fit_window_to_aspect();
     apply_vsync();
-    load_newer_keys(ini);
     if (getenv("GCN_ANISO")) {   // this run only (gx::render_set_anisotropy reads it too)
         const int a = atoi(getenv("GCN_ANISO"));
         for (int i = 0; i < kNumAniso; i++)
