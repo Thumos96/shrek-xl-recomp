@@ -1,7 +1,8 @@
 @echo off
 rem Configure and build the desktop executable (SDL2 window, OpenGL renderer, audio,
 rem controllers) into build\ from the Visual Studio x64 environment. The first configure
-rem builds SDL2 from source once, into %LOCALAPPDATA%\gcn-recomp.
+rem builds SDL2 from source once, into %LOCALAPPDATA%\gcn-recomp. Uses half the CPU's
+rem cores and not the first one (build_cores.py); --jobs N for another number.
 cd /d "%~dp0"
 
 rem The newest Visual Studio (or its Build Tools) with the C++ tools, found by vswhere,
@@ -18,12 +19,12 @@ if not defined GCN_VSDIR (
 )
 call "%GCN_VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 
-for %%t in (cmake ninja python) do (
+for %%t in (cmake ninja) do (
     where %%t >nul 2>nul || (
         echo %%t was not found. See README.md for what the build needs.
         exit /b 1
     )
 )
 
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGCN_OPENXR=OFF -DGAME_ISO=rom/game.iso || exit /b 1
-cmake --build build --target shrekxl
+call "%~dp0build_cores.cmd" %* -- cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGCN_OPENXR=OFF -DGAME_ISO=rom/game.iso || exit /b 1
+call "%~dp0build_cores.cmd" %* -- cmake --build build --target shrekxl

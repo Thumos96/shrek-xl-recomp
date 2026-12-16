@@ -119,6 +119,9 @@ The first build needs an internet connection: it downloads Dear ImGui, Zstandard
 Windows, SDL2 from their official releases. It takes several minutes. Later builds are much
 faster.
 
+The build uses half of your processor's cores and stays off the first one, so the PC stays
+usable meanwhile. To run 8 compilers at once instead, add `--jobs 8` to the command.
+
 ### 5. Play
 
 Double-click `shrekxl.exe` in the `build` folder. On Linux, run `cd build && ./shrekxl`. On

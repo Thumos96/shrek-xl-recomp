@@ -112,6 +112,11 @@ registers.
   errors print the guest call stack (see gcn-recomp commit "fatal() prints the guest
   call stack"). `rebuild-trace.cmd` rebuilds it without reconfiguring.
 - `build-desktop.cmd`: the SDL/OpenGL executable `shrekxl` into `build/`, OpenXR off.
+- Every build script runs its steps through `build_cores.py` (`build_cores.cmd` finds a
+  Python for it): half the CPU's cores, the last ones, so not core 0; `--jobs N` for
+  another number. It limits by process affinity, not only by the number of compilers,
+  since one `cl.exe` runs several threads (four kept nearly 7 cores busy). A full build
+  took 211 s before that limit.
 - `build/` also holds the analysis scratch: `main.dol`, `main_dtk.dol`, dtk logs.
 
 ## Status
